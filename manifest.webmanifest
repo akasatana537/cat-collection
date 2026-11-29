@@ -1,0 +1,16 @@
+{
+  "name": "CAT COLLECTION",
+  "short_name": "CAT COLLECTION",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#081222",
+  "theme_color": "#081222",
+  "description": "勉強するほど猫が集まる、コレクションゲーム",
+  "icons": [
+    {
+      "src": "./icon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
