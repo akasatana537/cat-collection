@@ -258,7 +258,40 @@ function claimAccept(){
  s.cats+=x.cats;s.xp+=x.xp;s.rewardLog.push({id:x.id,cats:x.cats,xp:x.xp,date:stamp(),source:'link'});
  pendingClaim=null;persist();render();document.getElementById('modalRoot').innerHTML='';toast('報酬を受け取りました！');
 }
+function cloudGitHubLogin(){
+ if(!cloudConfigOkay()){toast('先にSupabaseの接続設定を保存してください');return}
+ // Browser-only OAuth implicit flow: keep the client on the same origin and path.
+ const redirect=location.origin+location.pathname;
+ const authUrl=cloudCfg.url.replace(/\/$/,'')+'/auth/v1/authorize?provider=github&redirect_to='+encodeURIComponent(redirect);
+ location.assign(authUrl);
+}
+async function cloudConsumeOAuthRedirect(){
+ const hash=location.hash.replace(/^#/, '');
+ const p=new URLSearchParams(hash);
+ if(!p.has('access_token')&&!p.has('error')&&!p.has('error_code'))return false;
+ // The fragment may contain bearer tokens: remove it from address/history as soon as read.
+ const strip=()=>{try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}};
+ if(p.has('error')||p.has('error_code')){
+   const reason=p.get('error_description')||p.get('error_code')||p.get('error')||'不明なエラー';
+   strip();cloudSetStatus('error','GitHubログイン失敗：'+reason);return false;
+ }
+ const access=p.get('access_token'),refresh=p.get('refresh_token');
+ const seconds=Number(p.get('expires_in'))||3600;
+ if(!access||!refresh){strip();cloudSetStatus('error','認証情報が不完全です。GitHubログインをやり直してください');return false}
+ if(!cloudConfigOkay()){strip();cloudSetStatus('error','このブラウザに接続設定がありません。先にSupabase設定を登録してください');return false}
+ try{
+  const user=await cloudRequest('/auth/v1/user',{authenticated:false,headers:{Authorization:'Bearer '+access}});
+  if(!user?.id)throw Error('ユーザー情報が取得できません');
+  cloudSession={access_token:access,refresh_token:refresh,expires_in:seconds,expires_at:Math.floor(Date.now()/1000)+seconds,user,token_type:'bearer'};
+  setJson(CLOUD_SESSION_STORE,cloudSession);
+  cloudMeta={rev:null,hash:null};setJson(CLOUD_META_STORE,cloudMeta);
+  strip();cloudSetStatus('busy','GitHubログイン完了。クラウドのセーブを確認しています…');
+  return true;
+ }catch(e){strip();cloudSetStatus('error','GitHubログインを保存できませんでした：'+e.message);return false}
+}
+
 async function cloudInitial(){parseClaim();
+ await cloudConsumeOAuthRedirect();
  if(cloudConfigOkay()&&cloudSession?.access_token){await cloudReconcile()}
  else cloudSetStatus('off',cloudConfigOkay()?'クラウド設定済み・ログイン待ち':'未設定：端末内のみ保存（消失リスクあり）');
  if(pendingClaim)showPendingClaim();
@@ -336,7 +369,7 @@ function cloudPanel(){
  const cfg=!!cloudConfigOkay();
  const cloudText=esc(cloudMessage);
  const project=cfg?esc(cloudCfg.url):'';
- return `<div class="panel"><h3>☁️ クラウド自動セーブ（推奨）</h3><div class="cloud-alert ${cloudStatus==='ok'?'ok':cloudStatus==='error'?'error':''}">${cloudText}</div><p class="cloud-small">いったん設定すれば、ガチャや進化のたびに自動保存。別のiPhoneでログインしても復元できます。設定前は端末内だけの保存なので、JSONバックアップが必要です。</p>${signed?`<p class="cloud-small">ログイン済み／クラウド版 ${cloudMeta.rev??'確認中'}</p><div class="btnrow"><button class="btn" id="cloudSyncNow">同期状態を確認</button><button class="btn outline" id="cloudListBackups">過去のバックアップ</button><button class="btn outline" id="cloudLogout">ログアウト</button></div>`:(cfg?`<label>クラウドに登録したメールアドレス</label><input id="cloudEmail" type="email" autocomplete="email" placeholder="メールアドレス"><button class="btn" id="cloudSendCode">認証メールを送る</button><p class="cloud-small">届いたメールの「Sign in」を<b>開かずに長押し</b>→「リンクをコピー」。下に貼り付けてログインしてください（初回だけ）。認証用リンクは誰にも送らないでください。</p><label>メール内のログインリンク</label><input id="cloudEmailCode" type="text" autocomplete="off" spellcheck="false" placeholder="リンクを長押しコピーして貼り付け"><button class="btn outline" id="cloudVerifyCode">リンクを使ってログイン・同期</button>`:`<p class="cloud-small">先にSupabaseで保存先を用意し、Project URLと公開用キーを登録してください。<b>service_role / secretキーは入力禁止。</b></p>`)}<button class="btn outline" id="cloudToggle" style="margin-top:10px">接続設定を${cfg?'変更する':'登録する'} ▼</button><div id="cloudSettings" class="cloud-settings"><label>Supabase Project URL</label><input id="cloudUrl" placeholder="https://xxxx.supabase.co" value="${project}"><label>公開用キー（anon / publishable）</label><input id="cloudKey" type="text" placeholder="sb_publishable_... / eyJ..." value="${cfg?esc(cloudCfg.key):''}"><p class="cloud-small">設定は端末内だけに保存。GitHubにはアップロードされません。</p><button class="btn" id="cloudSaveConfig">接続設定を保存</button></div></div>`;
+ return `<div class="panel"><h3>☁️ クラウド自動セーブ（推奨）</h3><div class="cloud-alert ${cloudStatus==='ok'?'ok':cloudStatus==='error'?'error':''}">${cloudText}</div><p class="cloud-small">いったん設定すれば、ガチャや進化のたびに自動保存。別のiPhoneでログインしても復元できます。設定前は端末内だけの保存なので、JSONバックアップが必要です。</p>${signed?`<p class="cloud-small">ログイン済み／クラウド版 ${cloudMeta.rev??'確認中'}</p><div class="btnrow"><button class="btn" id="cloudSyncNow">同期状態を確認</button><button class="btn outline" id="cloudListBackups">過去のバックアップ</button><button class="btn outline" id="cloudLogout">ログアウト</button></div>` :(cfg?`<button class="btn" id="cloudGithubStart">GitHubでログイン（メール不要）</button><p class="cloud-small">推奨：事前にSupabaseの Authentication → Sign In / Providers でGitHubログインを有効化し、URL ConfigurationにゲームのURLを登録してね。</p><details class="cloud-email-fallback"><summary>メールの使い捨てリンクでログイン（従来方式）</summary><label>クラウドに登録したメールアドレス</label><input id="cloudEmail" type="email" autocomplete="email" placeholder="メールアドレス"><button class="btn" id="cloudSendCode">認証メールを送る</button><p class="cloud-small">届いたメールの「Sign in」を<b>開かずに長押し</b>→「リンクをコピー」。下に貼り付けてログインしてください（初回だけ）。認証用リンクは誰にも送らないでください。</p><label>メール内のログインリンク</label><input id="cloudEmailCode" type="text" autocomplete="off" spellcheck="false" placeholder="リンクを長押しコピーして貼り付け"><button class="btn outline" id="cloudVerifyCode">リンクを使ってログイン・同期</button></details>`:`<p class="cloud-small">先にSupabaseで保存先を用意し、Project URLと公開用キーを登録してください。<b>service_role / secretキーは入力禁止。</b></p>`)}<button class="btn outline" id="cloudToggle" style="margin-top:10px">接続設定を${cfg?'変更する':'登録する'} ▼</button><div id="cloudSettings" class="cloud-settings"><label>Supabase Project URL</label><input id="cloudUrl" placeholder="https://xxxx.supabase.co" value="${project}"><label>公開用キー（anon / publishable）</label><input id="cloudKey" type="text" placeholder="sb_publishable_... / eyJ..." value="${cfg?esc(cloudCfg.key):''}"><p class="cloud-small">設定は端末内だけに保存。GitHubにはアップロードされません。</p><button class="btn" id="cloudSaveConfig">接続設定を保存</button></div></div>`;
 }
 function savePage(){return `<div class="eyebrow">SAVE & BACKUP</div><h1>セーブデータ</h1><div class="notice">同じブラウザの保存領域に自動保存を試みます。ただしチャット内表示やiPhoneのプレビューでは消える場合があります。<b>「JSON保存」または「コピー」でバックアップしてください。</b>${backupMode?'<br><b class="bad">現在の表示環境では自動保存が利用できません。</b>':''}</div>${cloudPanel()}<div class="panel"><h3>現在のデータ</h3><p>猫缶 ${s.cats}｜XP ${fmt(s.xp)}｜所持 ${Object.keys(s.owned).length}体｜ガチャ ${s.totalRolls}回</p><div class="btnrow"><button class="btn" id="exportSave">JSON保存</button><button class="btn outline" id="copySave">セーブをコピー</button></div><label>セーブテキスト（直接コピーも可能）</label><textarea id="backupText" readonly style="height:88px">${esc(JSON.stringify(s))}</textarea></div><div class="panel"><h3>セーブを復元</h3><p class="muted">旧バージョンのJSONも読み込めます。復元すると現在の記録が上書きされるので、先にバックアップを取ろう。</p><label>JSONファイルから読み込む</label><input id="importFile" type="file" accept=".json,application/json"><button class="btn outline" id="importSave" style="margin-top:8px">ファイルを復元</button><label>またはJSONを貼り付け</label><textarea id="pasteSave" placeholder="{\"version\":2,...}"></textarea><button class="btn outline" id="pasteImport">貼り付けたセーブを復元</button></div><div class="footer">CAT COLLECTION · 公開用ゲーム本体（個人セーブデータは含みません）</div>`}
 function showModal(html){$('modalRoot').innerHTML='<div class="shade"><div class="modal">'+html+'</div></div>'}
@@ -354,6 +387,7 @@ document.addEventListener('click',async e=>{
  switch(b.id){
   case 'cloudToggle':{const el=document.getElementById('cloudSettings');if(el)el.classList.toggle('open');break}
   case 'cloudSaveConfig':cloudConfigure();break;
+  case 'cloudGithubStart':cloudGitHubLogin();break;
   case 'cloudSendCode':await cloudOtpSend();break;
   case 'cloudVerifyCode':await cloudOtpVerify();break;
   case 'cloudSyncNow':await cloudReconcile();break;
